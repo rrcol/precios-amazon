@@ -21,6 +21,7 @@ jobs:
       - run: python check.py
         env:
           NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
+          SERPER_API_KEY: ${{ secrets.SERPER_API_KEY }}
       - name: Guardar cambios
         run: |
           git config user.name "price-bot"
