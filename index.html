@@ -1,0 +1,71 @@
+<!DOCTYPE html>
+<html lang="es"><head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Precios">
+<title>Rastreador Amazon</title>
+<style>
+:root{--bg:#f5f5f7;--card:#fff;--tx:#1d1d1f;--mut:#6e6e73;--ac:#ff9900;--ok:#1a8f3c;--bad:#c62828}
+@media(prefers-color-scheme:dark){:root{--bg:#000;--card:#1c1c1e;--tx:#f5f5f7;--mut:#98989d}}
+*{box-sizing:border-box}body{margin:0;font:16px -apple-system,system-ui,sans-serif;background:var(--bg);color:var(--tx);padding:env(safe-area-inset-top) 14px 40px}
+h1{font-size:22px;margin:18px 0 12px;display:flex;justify-content:space-between;align-items:center}
+.card{background:var(--card);border-radius:14px;padding:14px;margin-bottom:12px}
+input{width:100%;padding:11px;border:1px solid #8883;border-radius:10px;font-size:16px;background:transparent;color:var(--tx);margin-bottom:8px}
+button{background:var(--ac);color:#000;border:0;border-radius:10px;padding:11px 14px;font-size:15px;font-weight:600}
+button.g{background:#8882;color:var(--tx)}button.x{background:none;color:var(--bad);padding:4px 8px}
+.row{display:flex;gap:8px}.row>*{flex:1}
+.t{font-weight:600;line-height:1.25}.p{font-size:26px;font-weight:700;margin:6px 0 2px}
+.m{color:var(--mut);font-size:13px}.ok{color:var(--ok)}.bad{color:var(--bad)}
+a{color:inherit}svg{width:100%;height:46px;margin-top:6px}
+</style></head><body>
+<h1>Precios Amazon <span><button class="g" id="run">Revisar ya</button> <button class="g" id="cfgb">⚙︎</button></span></h1>
+<div class="card" id="cfg" hidden>
+ <div class="m" style="margin-bottom:8px">Para agregar/borrar productos desde aquí. Se guarda solo en este teléfono.</div>
+ <input id="repo" placeholder="usuario/repositorio" autocapitalize="none">
+ <input id="tok" type="password" placeholder="Token de GitHub (contents + actions: write)">
+ <button id="save">Guardar</button>
+</div>
+<div class="card">
+ <input id="url" placeholder="Pega el enlace del producto de Amazon" inputmode="url" autocapitalize="none">
+ <div class="row"><input id="target" placeholder="Precio objetivo (opcional)" inputmode="decimal"><button id="add">Agregar</button></div>
+</div>
+<div id="list"></div>
+<script>
+const $=id=>document.getElementById(id);
+const L=k=>localStorage.getItem(k)||"";
+$("repo").value=L("repo");$("tok").value=L("tok");
+$("cfgb").onclick=()=>$("cfg").hidden=!$("cfg").hidden;
+$("save").onclick=()=>{localStorage.setItem("repo",$("repo").value.trim());localStorage.setItem("tok",$("tok").value.trim());$("cfg").hidden=true;};
+const api=(p,o={})=>fetch("https://api.github.com/repos/"+L("repo")+p,{...o,headers:{Authorization:"Bearer "+L("tok"),Accept:"application/vnd.github+json","Content-Type":"application/json"}});
+const fmt=(c,v)=>(c||"$")+" "+v.toLocaleString("es-CO",{maximumFractionDigits:2});
+function spark(h){if(h.length<2)return"";const v=h.map(x=>x[1]),mn=Math.min(...v),mx=Math.max(...v),r=mx-mn||1;
+ const pts=v.map((y,i)=>(i/(v.length-1)*300).toFixed(1)+","+(44-(y-mn)/r*40).toFixed(1)).join(" ");
+ return `<svg viewBox="0 0 300 46" preserveAspectRatio="none"><polyline fill="none" stroke="#ff9900" stroke-width="2" points="${pts}"/></svg>`}
+let DB={products:[]};
+async function load(){const r=await fetch("data.json?"+Date.now());DB=await r.json();render()}
+function render(){
+ $("list").innerHTML=DB.products.map((p,i)=>{
+  const h=p.history||[],min=h.length?Math.min(...h.map(x=>x[1])):null;
+  const hit=p.target&&p.price&&p.price<=p.target;
+  return `<div class="card"><div class="t"><a href="${p.url}" target="_blank">${p.title||p.url}</a></div>
+  ${p.price?`<div class="p ${hit?"ok":""}">${fmt(p.currency,p.price)}</div>`:`<div class="p m">Pendiente de revisar…</div>`}
+  <div class="m">${p.target?"Objetivo "+fmt(p.currency,p.target)+" · ":""}${min?"Mínimo "+fmt(p.currency,min)+" · ":""}${p.checked?"Revisado "+new Date(p.checked).toLocaleString("es-CO",{dateStyle:"short",timeStyle:"short"}):""}</div>
+  ${p.error?`<div class="m bad">${p.error}</div>`:""}${spark(h)}
+  <div style="text-align:right"><button class="x" onclick="del(${i})">Quitar</button></div></div>`}).join("")||'<div class="m">Aún no hay productos.</div>'}
+async function save(db,msg){
+ if(!L("repo")||!L("tok")){$("cfg").hidden=false;alert("Configura primero el repositorio y el token (⚙︎).");return false}
+ const g=await(await api("/contents/data.json")).json();
+ if(!g.sha){alert("No pude leer el repositorio: "+(g.message||""));return false}
+ const body=JSON.stringify({message:msg,sha:g.sha,content:btoa(unescape(encodeURIComponent(JSON.stringify(db,null,1))))});
+ const r=await api("/contents/data.json",{method:"PUT",body});
+ if(!r.ok){alert("Error al guardar: "+r.status);return false}return true}
+$("add").onclick=async()=>{
+ const url=$("url").value.trim();if(!/amazon\.[a-z.]+\/|amzn\./.test(url)){alert("Pega un enlace de Amazon");return}
+ const t=parseFloat(($("target").value||"").replace(",","."));
+ const db=JSON.parse(JSON.stringify(DB));db.products.push({url,target:isNaN(t)?null:t,history:[]});
+ if(await save(db,"Agregar producto")){$("url").value=$("target").value="";DB=db;render();api("/actions/workflows/check.yml/dispatches",{method:"POST",body:JSON.stringify({ref:"main"})})}};
+async function del(i){if(!confirm("¿Quitar este producto?"))return;const db=JSON.parse(JSON.stringify(DB));db.products.splice(i,1);if(await save(db,"Quitar producto")){DB=db;render()}}
+$("run").onclick=async()=>{const r=await api("/actions/workflows/check.yml/dispatches",{method:"POST",body:JSON.stringify({ref:"main"})});alert(r.ok?"Revisando… recarga en ~1 minuto.":"Configura el token (⚙︎)")};
+load();
+</script></body></html>
