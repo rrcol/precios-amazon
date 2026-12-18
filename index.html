@@ -30,6 +30,10 @@ a{color:inherit}svg{width:100%;height:46px;margin-top:6px}
  <input id="url" placeholder="Pega el enlace del producto de Amazon" inputmode="url" autocapitalize="none">
  <div class="row"><input id="target" placeholder="Precio objetivo (opcional)" inputmode="decimal"><button id="add">Agregar</button></div>
 </div>
+<div class="card">
+ <input id="q" placeholder="Buscar el mejor precio entre tiendas (ej. Sony WH-1000XM5)" autocapitalize="none">
+ <div class="row"><input id="starget" placeholder="Precio objetivo (opcional)" inputmode="decimal"><button id="search">Buscar</button></div>
+</div>
 <div id="list"></div>
 <script>
 const $=id=>document.getElementById(id);
@@ -42,17 +46,21 @@ const fmt=(c,v)=>(c||"$")+" "+v.toLocaleString("es-CO",{maximumFractionDigits:2}
 function spark(h){if(h.length<2)return"";const v=h.map(x=>x[1]),mn=Math.min(...v),mx=Math.max(...v),r=mx-mn||1;
  const pts=v.map((y,i)=>(i/(v.length-1)*300).toFixed(1)+","+(44-(y-mn)/r*40).toFixed(1)).join(" ");
  return `<svg viewBox="0 0 300 46" preserveAspectRatio="none"><polyline fill="none" stroke="#ff9900" stroke-width="2" points="${pts}"/></svg>`}
-let DB={products:[]};
-async function load(){const r=await fetch("data.json?"+Date.now());DB=await r.json();render()}
+let DB={products:[],searches:[]};
+async function load(){const r=await fetch("data.json?"+Date.now());DB=await r.json();DB.products=DB.products||[];DB.searches=DB.searches||[];render()}
+function card(p,i,kind){
+  const h=p.history||[],min=h.length?Math.min(...h.map(x=>x[1])):null,s=kind==="s",b=p.best||{};
+  const price=s?b.price:p.price,cur=s?"COP":p.currency,url=s?(b.url||"https://www.google.com/search?tbm=shop&q="+encodeURIComponent(p.q)):p.url;
+  const hit=p.target&&price&&price<=p.target,title=s?p.q:(p.title||p.url);
+  const offers=s&&p.offers?p.offers.slice(0,5).map(o=>`<div class="m"><a href="${o.url}" target="_blank">${o.store}</a> · ${fmt(cur,o.price)}</div>`).join(""):"";
+  return `<div class="card"><div class="m">${s?"Mejor precio entre tiendas":"Producto de Amazon"}</div><div class="t"><a href="${url}" target="_blank">${title}</a></div>
+  ${price?`<div class="p ${hit?"ok":""}">${fmt(cur,price)}${s&&b.store?` <span class="m">en ${b.store}</span>`:""}</div>`:`<div class="p m">Pendiente de revisar…</div>`}
+  <div class="m">${p.target?"Objetivo "+fmt(cur,p.target)+" · ":""}${min?"Mínimo "+fmt(cur,min)+" · ":""}${p.checked?"Revisado "+new Date(p.checked).toLocaleString("es-CO",{dateStyle:"short",timeStyle:"short"}):""}</div>
+  ${p.error?`<div class="m bad">${p.error}</div>`:""}${offers}${spark(h)}
+  <div style="text-align:right"><button class="x" onclick="del('${kind}',${i})">Quitar</button></div></div>`}
 function render(){
- $("list").innerHTML=DB.products.map((p,i)=>{
-  const h=p.history||[],min=h.length?Math.min(...h.map(x=>x[1])):null;
-  const hit=p.target&&p.price&&p.price<=p.target;
-  return `<div class="card"><div class="t"><a href="${p.url}" target="_blank">${p.title||p.url}</a></div>
-  ${p.price?`<div class="p ${hit?"ok":""}">${fmt(p.currency,p.price)}</div>`:`<div class="p m">Pendiente de revisar…</div>`}
-  <div class="m">${p.target?"Objetivo "+fmt(p.currency,p.target)+" · ":""}${min?"Mínimo "+fmt(p.currency,min)+" · ":""}${p.checked?"Revisado "+new Date(p.checked).toLocaleString("es-CO",{dateStyle:"short",timeStyle:"short"}):""}</div>
-  ${p.error?`<div class="m bad">${p.error}</div>`:""}${spark(h)}
-  <div style="text-align:right"><button class="x" onclick="del(${i})">Quitar</button></div></div>`}).join("")||'<div class="m">Aún no hay productos.</div>'}
+ const all=DB.searches.map((p,i)=>card(p,i,"s")).concat(DB.products.map((p,i)=>card(p,i,"p")));
+ $("list").innerHTML=all.join("")||'<div class="m">Aún no hay productos ni búsquedas.</div>'}
 async function save(db,msg){
  if(!L("repo")||!L("tok")){$("cfg").hidden=false;alert("Configura primero el repositorio y el token (⚙︎).");return false}
  const g=await(await api("/contents/data.json")).json();
@@ -65,7 +73,12 @@ $("add").onclick=async()=>{
  const t=parseFloat(($("target").value||"").replace(",","."));
  const db=JSON.parse(JSON.stringify(DB));db.products.push({url,target:isNaN(t)?null:t,history:[]});
  if(await save(db,"Agregar producto")){$("url").value=$("target").value="";DB=db;render();api("/actions/workflows/check.yml/dispatches",{method:"POST",body:JSON.stringify({ref:"main"})})}};
-async function del(i){if(!confirm("¿Quitar este producto?"))return;const db=JSON.parse(JSON.stringify(DB));db.products.splice(i,1);if(await save(db,"Quitar producto")){DB=db;render()}}
+$("search").onclick=async()=>{
+ const q=$("q").value.trim();if(q.length<3){alert("Escribe el nombre del producto");return}
+ const t=parseFloat(($("starget").value||"").replace(",","."));
+ const db=JSON.parse(JSON.stringify(DB));db.searches.push({q,target:isNaN(t)?null:t,history:[]});
+ if(await save(db,"Agregar búsqueda")){$("q").value=$("starget").value="";DB=db;render();api("/actions/workflows/check.yml/dispatches",{method:"POST",body:JSON.stringify({ref:"main"})})}};
+async function del(kind,i){if(!confirm("¿Quitar esto de la lista?"))return;const db=JSON.parse(JSON.stringify(DB));(kind==="s"?db.searches:db.products).splice(i,1);if(await save(db,"Quitar")){DB=db;render()}}
 $("run").onclick=async()=>{const r=await api("/actions/workflows/check.yml/dispatches",{method:"POST",body:JSON.stringify({ref:"main"})});alert(r.ok?"Revisando… recarga en ~1 minuto.":"Configura el token (⚙︎)")};
 load();
 </script></body></html>
